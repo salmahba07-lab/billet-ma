@@ -88,5 +88,6 @@ Remplacez les adresses d’exemple par celles des deux comptes. Ensuite, elles s
 - Enregistrement des événements en attente de validation.
 - Paiement Stripe Checkout en mode test, sous réserve de configurer les clés et d’exécuter les migrations.
 - Espace d’administration protégé pour accepter ou refuser les événements en attente.
+- QR unique pour chaque billet payé, page « Mes billets » et scanner pour marquer chaque billet comme utilisé une seule fois.
 
-La modération par l’administration, la réservation, le paiement Stripe et les QR codes restent à développer.
+Le scanner est accessible aux comptes administrateurs et aux organisateurs. La caméra du navigateur demande une origine sécurisée; sinon, le code peut être lu avec une application QR puis saisi dans le formulaire du scanner.

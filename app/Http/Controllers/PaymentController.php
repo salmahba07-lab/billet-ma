@@ -5,12 +5,13 @@ namespace App\Http\Controllers;
 use App\Models\Booking;
 use App\Models\Event;
 use App\Models\TicketType;
+use App\Models\Ticket;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
-use Illuminate\View\View;
+use Illuminate\Support\Str;
 
 class PaymentController extends Controller
 {
@@ -27,7 +28,7 @@ class PaymentController extends Controller
             return Booking::create(['user_id' => $request->user()->id, 'event_id' => $event->id, 'ticket_type_id' => $ticket->id, 'quantity' => $data['quantity'], 'unit_price' => $ticket->price, 'status' => 'pending', 'expires_at' => now()->addMinutes(30)]);
         });
 
-        $base = rtrim(config('app.url'), '/');
+        $base = rtrim($request->root(), '/');
         try {
             $stripe = Http::asForm()->withBasicAuth(config('services.stripe.secret'), '')->timeout(20)->post('https://api.stripe.com/v1/checkout/sessions', [
                 'mode' => 'payment', 'success_url' => $base.route('payments.success', [], false).'?session_id={CHECKOUT_SESSION_ID}',
@@ -49,26 +50,55 @@ class PaymentController extends Controller
         return redirect()->away($stripe->json('url'));
     }
 
-    public function success(Request $request): View
+    public function success(Request $request): RedirectResponse
     {
         $request->validate(['session_id' => ['required', 'string']]);
-        $booking = Booking::where('stripe_checkout_session_id', $request->query('session_id'))->where('user_id', $request->user()->id)->firstOrFail();
-        $response = Http::withBasicAuth(config('services.stripe.secret'), '')->timeout(20)->get('https://api.stripe.com/v1/checkout/sessions/'.rawurlencode($booking->stripe_checkout_session_id));
-        abort_unless($response->successful(), 502, 'La vérification auprès de Stripe a échoué.');
+        $booking = Booking::where('stripe_checkout_session_id', $request->query('session_id'))->first();
+        if (! $booking) {
+            return redirect()->route('home')->withErrors(['payment' => 'Réservation introuvable. Contactez l’administration si le paiement a été débité.']);
+        }
+
+        try {
+            $response = Http::withBasicAuth(config('services.stripe.secret'), '')->timeout(20)->get('https://api.stripe.com/v1/checkout/sessions/'.rawurlencode($booking->stripe_checkout_session_id));
+        } catch (ConnectionException) {
+            return redirect()->route('home')->withErrors(['payment' => 'Impossible de vérifier le paiement auprès de Stripe. Réessayez dans un instant.']);
+        }
+        if (! $response->successful()) {
+            return redirect()->route('home')->withErrors(['payment' => 'La vérification du paiement auprès de Stripe a échoué.']);
+        }
         $session = $response->json();
-        abort_unless(($session['metadata']['booking_id'] ?? null) === (string) $booking->id, 403);
+        if (($session['metadata']['booking_id'] ?? null) !== (string) $booking->id) {
+            return redirect()->route('home')->withErrors(['payment' => 'Les informations de paiement ne correspondent pas à la réservation.']);
+        }
+        if (($session['payment_status'] ?? null) !== 'paid') {
+            return redirect()->route('home')->with('payment_pending', true);
+        }
         if (($session['payment_status'] ?? null) === 'paid') {
             DB::transaction(function () use ($booking) {
                 $b = Booking::lockForUpdate()->findOrFail($booking->id);
-                if ($b->status === 'paid') return;
+                if ($b->status === 'paid') {
+                    if (! $b->tickets()->exists()) {
+                        for ($i = 0; $i < $b->quantity; $i++) {
+                            $b->tickets()->create(['token' => (string) Str::uuid()]);
+                        }
+                    }
+                    return;
+                }
                 $ticket = TicketType::lockForUpdate()->findOrFail($b->ticket_type_id);
                 if ($b->expires_at->isPast() || $ticket->sold_quantity + $b->quantity > $ticket->quantity) { $b->update(['status' => 'review']); return; }
                 $ticket->increment('sold_quantity', $b->quantity);
                 $b->update(['status' => 'paid']);
+                for ($i = 0; $i < $b->quantity; $i++) {
+                    $b->tickets()->create(['token' => (string) Str::uuid()]);
+                }
             });
             $booking->refresh();
         }
-        return view('payments.result', compact('booking'));
+        if ($booking->status === 'paid') {
+            return redirect()->route('home')->with('payment_success', true);
+        }
+
+        return redirect()->route('home')->with('payment_review', true);
     }
 
     public function cancel(Request $request, Booking $booking): RedirectResponse

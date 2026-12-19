@@ -6,7 +6,6 @@ use App\Models\Event;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 
 class OrganizerController extends Controller
@@ -29,7 +28,7 @@ class OrganizerController extends Controller
             'venue' => ['required', 'string', 'max:180'],
             'starts_at' => ['required', 'date', 'after:now'],
             'description' => ['required', 'string', 'max:5000'],
-            'poster' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:6144'],
+            'poster' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:10240'],
             'tickets' => ['required', 'array', 'min:1', 'max:4'],
             'tickets.*.name' => ['required', 'string', 'max:80'],
             'tickets.*.price' => ['required', 'numeric', 'min:0', 'max:999999'],
@@ -57,4 +56,5 @@ class OrganizerController extends Controller
 
         return redirect()->route('organizer.dashboard')->with('success', 'Événement envoyé à l’administration pour validation.');
     }
+
 }
